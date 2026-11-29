@@ -7,6 +7,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { FirestoreStore } from './firestore-store.mjs';
+import { vigilarFreno } from './freno.mjs';
 import { EventService,UNIVERSE_MAX_DOCS } from './event-service.mjs';
 import { CatalogoService } from './catalogo-service.mjs';
 import { CATEGORIAS as CATEGORIAS_CATALOGO, VARIANTES as VARIANTES_CATALOGO } from './catalogo-compartido.mjs';
@@ -200,6 +201,7 @@ export async function boot(){
  const directory=env.DATA_DIRECTORY||'/data';mkdirSync(directory,{recursive:true});const db=new DatabaseSync(join(directory,'operations.sqlite'));db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
  const publicBase=env.PUBLIC_BASE||'https://rebeldia-core.ddns.net/amalia-events';
  const store=new FirestoreStore({project:env.FIRESTORE_PROJECT_ID||'new-amalia-2i5f6m',key:env.FIREBASE_API_KEY,credentialsFile:env.GOOGLE_APPLICATION_CREDENTIALS,apiBase:env.FIRESTORE_API_BASE});
+ if(env.AMALIA_FRENO!=='0')vigilarFreno(store);
  if(!env.GOOGLE_APPLICATION_CREDENTIALS)throw new Error('Backend credential required');
  await store.auth();await store.get('eventos','_amalia_read_permission_probe');
  const cloud=env.MEDIA_BUCKET?new CloudMedia({bucket:env.MEDIA_BUCKET,auth:()=>store.auth()}):null;

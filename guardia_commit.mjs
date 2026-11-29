@@ -11,7 +11,9 @@
 //
 // Flujo bidireccional obligatorio para writers que CREAN o tocan campos del escaneo (casos A/B):
 //   1. GET amalia_catalog_guard/eventos -> {updateTime, epoch}
-//   2. Escaneo exhaustivo con dedup_amalia.mjs (sin el antiguo tope de 5000; exhaustivo=false => abortar e informar)
+//   2. Dedup con vecinos_dedup.mjs#vecinosIndexados + dedup_amalia.mjs#escanearDuplicados (ruta indexada, como el MCP).
+//      Si lanza indice_incompleto: barrido exhaustivo paginado (exhaustivo=false => abortar e informar).
+//      Preferible: no escribir directo y dar de alta por el MCP (`admitir`).
 //   3. Sin conflictos -> UN commit: writes = [...tusWrites, buildGuardWrite(prefix,{updateTime,epoch})]
 //   4. commit FAILED_PRECONDITION/404/ABORTED -> reintentar desde el paso 1, máx. 3 intentos;
 //      agotados -> abortar ruidosamente (fail-closed), nunca escribir a ciegas.
