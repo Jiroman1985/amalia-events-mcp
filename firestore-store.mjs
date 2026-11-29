@@ -24,7 +24,7 @@ const METADATOS_EVENTO=new Set(['agenteCanonico','fuenteId','fuenteIdAnterior','
 // Campos derivados de `fuentes`: Firestore no puede consultar fuentes[].url dentro de un array de mapas; con estos dos sí (array-contains).
 export const camposIndiceFuentes=d=>({urlsFuente:[...new Set((d.fuentes||[]).map(s=>s?.url).filter(Boolean).map(String))],sourceIdsFuente:[...new Set((d.fuentes||[]).map(s=>s?.sourceId).filter(Boolean).map(String))]});
 export class FirestoreStore {
-  constructor({project,key,credentialsFile,apiBase='https://firestore.googleapis.com/v1',fetchImpl=fetch,indiceUrls=process.env.AMALIA_DUP_INDEXADO==='1'}) { this.indiceUrls=indiceUrls;this.project=project;this.key=key;this.credentials=credentialsFile ? JSON.parse(readFileSync(credentialsFile,'utf8')) : null;this.apiBase=apiBase;this.fetch=fetchImpl;this.token=null;this.tokenUntil=0;this.prefix=`projects/${project}/databases/(default)/documents`; }
+  constructor({project,key,credentialsFile,apiBase='https://firestore.googleapis.com/v1',fetchImpl=fetch,indiceUrls=process.env.AMALIA_DUP_INDEXADO!=='0'}) { this.indiceUrls=indiceUrls;this.project=project;this.key=key;this.credentials=credentialsFile ? JSON.parse(readFileSync(credentialsFile,'utf8')) : null;this.apiBase=apiBase;this.fetch=fetchImpl;this.token=null;this.tokenUntil=0;this.prefix=`projects/${project}/databases/(default)/documents`; }
   async auth() {
     if (!this.credentials) return {};
     if (Date.now()<this.tokenUntil) return {authorization:`Bearer ${this.token}`};
