@@ -1,10 +1,14 @@
 // dedup_amalia.mjs — Algoritmo de deduplicación del catálogo `eventos`, EXTRAÍDO VERBATIM del MCP
 // amalia-events (event-service.mjs findDuplicates + event-domain.mjs). Módulo puro, sin dependencias
-// del MCP: lo reutilizan los writers externos (sync_malagatech, backfill, alta web) para ejecutar el
+// del MCP: lo reutilizan los writers externos (backfill, alta web) para ejecutar el
 // MISMO criterio de dedup que la admisión del MCP. NO inventar similitudes ni umbrales propios: si un
 // caso no está cubierto por estos predicados, NO es conflicto automático; se informa para revisión.
 //
-// CONTRATO DE UNIVERSO (obligatorio): `docs` debe ser la colección `eventos` COMPLETA, leída
+// AHORRO (2026-11-29): para una alta normal usa vecinos_dedup.mjs#vecinosIndexados, que entrega solo los
+// documentos que las reglas pueden señalar (misma fecha, URL, sourceId, sesión) con la marca indice_urls.
+// El barrido completo queda para auditorías puntuales; nunca en cron ni por evento.
+//
+// CONTRATO DE UNIVERSO (barrido completo): `docs` debe ser la colección `eventos` COMPLETA, leída
 // paginando HASTA AGOTAR (pageSize<=500, cursor por id, sin asumir nunca que "caben en una página"),
 // y `reservas` TODA la colección amalia_event_reservations. Si el writer no puede leer el universo
 // completo (error, timeout, permiso), debe ABORTAR la escritura e informar (fail-closed): un array
