@@ -17,6 +17,9 @@ export const UNIVERSE_MAX_DOCS=Number(process.env.AMALIA_UNIVERSE_MAX_DOCS||1000
 // Lecturas máximas de listar_altas_recientes por llamada (para calcular `total`); si se alcanzan, totalExacto=false y se sigue con el cursor.
 const ALTAS_MAX_LECTURAS=Number(process.env.AMALIA_ALTAS_MAX_LECTURAS||5000);
 const UNIVERSE_TTL_MS=Number(process.env.AMALIA_UNIVERSE_TTL_MS||600000);
+// Copia en memoria del último barrido completo de buscar_duplicados_global, válida mientras la guardia no cambie y no supere esta edad (0 la desactiva).
+const DUP_CACHE_MS=Number(process.env.AMALIA_DUP_CACHE_MS??120000);
+export const dupIndexadoPorDefecto=()=>process.env.AMALIA_DUP_INDEXADO!=='0';
 // buscar_duplicados_global: plazo propio por debajo del de la herramienta (55 s), para responder «parcial» en vez de cortar.
 const DUP_PLAZO_MS=Number(process.env.AMALIA_DUP_PLAZO_MS||45000);
 // Campos que leen las reglas de duplicado y el resumen de cada coincidencia. Si una regla pasa a leer otro campo, hay que añadirlo aquí.
@@ -24,7 +27,7 @@ export const CAMPOS_DUPLICADOS=['negocioId','titulo','nombre','city','ciudad','u
 // `limite` admitía como máximo 5000 y hay clientes que lo envían queriendo decir «todo»: ese valor exacto ya no recorta.
 const LIMITE_ANTIGUO_MAXIMO=5000;
 export class EventService {
- constructor(store,media,options={}) {this.dupPlazoMs=options.dupPlazoMs??DUP_PLAZO_MS;this.dupIndexado=options.dupIndexado??process.env.AMALIA_DUP_INDEXADO==='1';this.clavesModo=options.claves??process.env.AMALIA_CLAVES??'off';this.store=store;this.media=media;this.programs=options.programs||new ProgramAdmission(store);this.inflight=new Map();this.outcomes=new Map();this.registryOptions={...registryCutoffConfig(options.registryCutoff),now:options.now};if(typeof store.listAll==='function'&&options.warm!==false&&this.clavesModo!=='bloquea'){const write=store.write.bind(store);store.write=async(...a)=>{const r=await write(...a);if(a[0]==='eventos'){const patched=await this.patchUniverse(a,r).catch(()=>false);if(!patched)setTimeout(()=>this.warm(),0);}return r;};setTimeout(()=>this.warm(),0);}}
+ constructor(store,media,options={}) {this.dupPlazoMs=options.dupPlazoMs??DUP_PLAZO_MS;this.dupIndexado=options.dupIndexado??dupIndexadoPorDefecto();this.dupCacheMs=options.dupCacheMs??DUP_CACHE_MS;this.dupCache=null;this.clavesModo=options.claves??process.env.AMALIA_CLAVES??'off';this.store=store;this.media=media;this.programs=options.programs||new ProgramAdmission(store);this.inflight=new Map();this.outcomes=new Map();this.registryOptions={...registryCutoffConfig(options.registryCutoff),now:options.now};if(typeof store.listAll==='function'&&options.warm!==false&&this.clavesModo!=='bloquea'){const write=store.write.bind(store);store.write=async(...a)=>{const r=await write(...a);if(a[0]==='eventos'){const patched=await this.patchUniverse(a,r).catch(()=>false);if(!patched)setTimeout(()=>this.warm(),0);}return r;};setTimeout(()=>this.warm(),0);}}
  // Precalienta la caché del catálogo tras cada commit a `eventos`, para que la siguiente preparación no espere la lectura completa.
  // Tras una escritura propia con precondición de guardia (admisión, ediciones con escaneo) nadie más ha escrito entre la guardia leída y este commit:
  // se relee SOLO ese documento y se aplica a la caché en vez de recargar los ~4.000 eventos. Cualquier otra escritura invalida la caché.
@@ -673,13 +676,14 @@ export class EventService {
   };
   // Cada lectura respeta el plazo de la llamada: al agotarse se informa parcial, nunca exhaustivo.
   const leer=promesa=>conPlazo(promesa,Math.max(1,finPlazo-Date.now()),'plazo_agotado');
+  let leidos=null,completo=false;
   const barrer=async()=>{
-   let cursor=null;
+   let cursor=null;leidos=[];completo=false;
    while(escaneados<limite){
     if(Date.now()>=finPlazo)fail('plazo_agotado');
     const page=Math.min(500,limite-escaneados),rows=await leer(this.store.list('eventos',{cursor,limit:page,fields:CAMPOS_DUPLICADOS}));
-    for(const r of rows)evaluar(r);
-    if(rows.length<page)return;
+    for(const r of rows){evaluar(r);leidos.push(r);}
+    if(rows.length<page){completo=true;return;}
     cursor=rows.at(-1).id;
     // Al tocar el tope solo es parcial si de verdad quedan documentos.
     if(escaneados>=limite&&(await leer(this.store.list('eventos',{cursor,limit:2,fields:['negocioId']}))).some(r=>r.id>cursor)){exhaustivo=false;motivoParcial='limite_alcanzado';}
@@ -709,9 +713,17 @@ export class EventService {
    escaneados=0;exhaustivo=true;motivoParcial=null;estado={retirados:0,prueba:0,cancelados:0,vigentes:0};omitidasPrueba=0;consultas=[];
    const tIntento=Date.now();
    guardAntes=await guardUpdate();
+   // Ahorro de lecturas: si el catálogo no ha cambiado desde el último barrido completo (misma guardia) y la copia es reciente, se evalúa en memoria.
+   const copia=this.dupCache;
+   if(estrategia!=='indexada'&&copia&&guardAntes&&copia.guard===guardAntes&&Date.now()-copia.at<this.dupCacheMs){
+    estrategia='cache';
+    for(const r of copia.docs){if(escaneados>=limite){exhaustivo=false;motivoParcial='limite_alcanzado';break;}evaluar(r);}
+    guardDespues=guardAntes;break;
+   }
    try{await (estrategia==='indexada'?indexar():barrer());}
    catch(e){if(e.code!=='plazo_agotado')throw e;exhaustivo=false;motivoParcial='plazo_agotado';}
    guardDespues=await guardUpdate();
+   if(estrategia==='barrido'&&completo&&exhaustivo&&guardAntes&&guardAntes===guardDespues&&this.dupCacheMs>0)this.dupCache={guard:guardAntes,at:Date.now(),docs:leidos};
    if(!exhaustivo||!(guardAntes&&guardDespues&&guardAntes!==guardDespues))break;
    if(intentos===3||Date.now()+(Date.now()-tIntento)>=finPlazo){exhaustivo=false;motivoParcial='catalogo_modificado_durante_lectura';break;}
   }
@@ -720,7 +732,7 @@ export class EventService {
   const {coincidencias,informativas}=clasificarCoincidencias(found.values(),row=>this.identity(row));
   // Igual que la admisión: una reserva de origen cuyo evento ya no existe sigue bloqueando.
   if(huerfana)coincidencias.push(huerfana);
-  const fin=new Date().toISOString(),alcance={coleccion:'eventos',estrategia,...(estrategia==='indexada'?{consultas}:{}),filtros:{negocio:null,estado:null,zona:null,municipio:input.municipio||null,fechas:fDesde||fHasta?{desde:fDesde,hasta:fHasta}:null},incluye:['capturados','retirados','cancelados','pasados','legacy'],excluidoDeLaComparacion:omitidasPrueba?{prueba:omitidasPrueba}:{},limite,documentosEnColeccion:estrategia==='barrido'?escaneados:null,composicion:estado,reservasOrigen:input.origen?'consultada':'no_aplica'};
+  const fin=new Date().toISOString(),alcance={coleccion:'eventos',estrategia,...(estrategia==='indexada'?{consultas}:{}),filtros:{negocio:null,estado:null,zona:null,municipio:input.municipio||null,fechas:fDesde||fHasta?{desde:fDesde,hasta:fHasta}:null},incluye:['capturados','retirados','cancelados','pasados','legacy'],excluidoDeLaComparacion:omitidasPrueba?{prueba:omitidasPrueba}:{},limite,documentosEnColeccion:estrategia==='barrido'||estrategia==='cache'?escaneados:null,composicion:estado,reservasOrigen:input.origen?'consultada':'no_aplica'};
   return {coincidencias,informativas,estrategia,ms:Date.now()-t0,modo,...(modo==='listado'?{filtroTotal,listadoTruncado:filtroTotal>LISTADO_MAX}:{}),escaneados,exhaustivo,...(motivoParcial?{motivoParcial}:{}),traza,alcance,barrido:{inicio,fin,intentos,catalogoEstable:!!(guardAntes&&guardAntes===guardDespues)},nota:'REGLA 2.18.0: solo es duplicado (bloquea) lo que coincide en nombre normalizado (minusculas, sin tildes ni signos), fecha, lugar (recinto y municipio) y hora (o falta en uno de los dos); ademas bloquean la reserva de origen y la identidad calculada. confianza=posible_duplicado (en informativas): nombre muy parecido con misma fecha, lugar y hora; no bloquea, revisalo. Cualquier otra señal (URL, sourceId, sesion, titulo contenido) es informativa y no bloquea. alcance describe el barrido: sin filtros, todos los documentos de eventos; el tamaño varia porque otros procesos (p. ej. la sincronizacion de Fever) añaden y borran documentos sin pasar por el MCP; traza localiza el barrido en los logs. Si exhaustivo=false (motivoParcial indica por que) hay registros sin revisar: detén la creación e informa.'};
  }
  async update({eventId,negocioId,expectedVersion,changes,reason,evidenciaUrl=null,simular=false},principal) {

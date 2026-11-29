@@ -280,3 +280,8 @@ Pruebas reproducibles: `FIRESTORE_EMULATOR_HOST=127.0.0.1:8686 AMALIA_TEST_PUBLI
 - El barrido lee solo los campos que usan las reglas (menos de la mitad de tiempo) y tiene plazo propio (`AMALIA_DUP_PLAZO_MS`, 45 s): `motivoParcial=plazo_agotado`.
 - Salida: se añaden `estrategia`, `ms`, `alcance.estrategia` y `alcance.consultas` (ruta indexada).
 - Ruta indexada (APAGADA por defecto). Firestore no puede consultar `fuentes[].url`, así que necesita los campos derivados `urlsFuente`/`sourceIdsFuente`. Activación: 1) confirmar que todo escritor externo de `eventos` que ponga `fuentes` escribe esos campos; 2) desplegar con `AMALIA_DUP_INDEXADO=1`; 3) `node rellenar_urls_fuente.mjs` (ensayo) y `--aplicar`, que deja la marca `amalia_catalog_guard/indice_urls`. Sin la marca se usa el barrido. No necesita índices compuestos.
+
+## 2.26.0 — menos lecturas de Firestore en buscar_duplicados_global
+- `buscar_duplicados_global` guarda en memoria el último barrido completo (solo los campos de las reglas). Mientras la guardia del catálogo no cambie y la copia tenga menos de `AMALIA_DUP_CACHE_MS` (120 s por defecto; `0` lo desactiva), las siguientes búsquedas se evalúan en memoria (`estrategia: 'cache'`) en vez de releer toda la colección. Cualquier alta o edición mueve la guardia y fuerza un barrido nuevo.
+- `AMALIA_DUP_INDEXADO` pasa a estar ACTIVO por defecto (`0` lo apaga): el servidor escribe `urlsFuente`/`sourceIdsFuente`. La ruta indexada sigue sin usarse hasta que `rellenar_urls_fuente.mjs --aplicar` deja la marca `amalia_catalog_guard/indice_urls`.
+- Test: `tests/dup-cache.test.mjs`.
