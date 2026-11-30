@@ -2,7 +2,7 @@ import {clavesDeEvento,claveSesion,decidirSesion,normalizarUrl,sesionesDeEvento,
 import {encolarRevision,resumenCola} from './cola-revision.mjs';
 import {splitProvenance,prepareProvenance,provenanceProposal,assertReplayProvenance,registryCapabilities,registryCutoffConfig} from './registro-provenance.mjs';
 import {ProgramAdmission} from './program-admission.mjs';
-import { claveNombre, identidadesCalculadas, escanearDuplicados, informativaPorFuente, motivoSesion, horarioImplicitoDistinto, municipioDistintoAviso, reglaDuplicado, clasificarCoincidencias } from './dedup_amalia.mjs';
+import { claveNombre, identidadesCalculadas, escanearDuplicados, informativaPorFuente, motivoSesion, horarioImplicitoDistinto, municipioDistintoAviso, reglaDuplicado, clasificarCoincidencias, esRetirado } from './dedup_amalia.mjs';
 import { randomUUID } from 'node:crypto';
 import { agenteCanonico } from './identidad.mjs';
 import { assertAltaCompleta,normSesiones,conPlazo,DomainError,assertFuentePrimaria,mergeSources,tituloSoloForma,canonicalInputExtras,canonicalInput,eventIdentity,fingerprint,record,authorize,authorizeCapture,id,fail,hash,originKey,normalizeText } from './event-domain.mjs';
@@ -628,12 +628,12 @@ export class EventService {
   let found=new Map();
   const add=(r,motivo)=>{const cur=found.get(r.id)||{row:r,motivos:[]};if(!cur.motivos.includes(motivo))cur.motivos.push(motivo);found.set(r.id,cur);};
   let huerfana=null;
-  if(input.origen){const held=await this.store.get('amalia_event_reservations',originKey(input.origen));if(this.reservaActiva(held)){const ev=await this.store.get('eventos',held.data.eventId);if(ev)add(ev,'reserva_origen_exacta');else huerfana={eventId:held.data.eventId||null,motivos:['reserva_huerfana'],confianza:'exacta'};}}
+  if(input.origen){const held=await this.store.get('amalia_event_reservations',originKey(input.origen));if(this.reservaActiva(held)){const ev=await this.store.get('eventos',held.data.eventId);if(ev&&esRetirado(ev.data)){}else if(ev)add(ev,'reserva_origen_exacta');else huerfana={eventId:held.data.eventId||null,motivos:['reserva_huerfana'],confianza:'exacta'};}}
   if(input.negocioId&&(urls.length||sourceIds.length)&&(sesion||(fecha&&title))){
    const common={negocioId:input.negocioId,fuentes:[{url:urls[0]||'https://invalid.local/',sourceId:sourceIds[0]||null}],fechaLocal:fecha||'',titulo:input.titulo||''};
    const supplied=input.sesionId||null;
    const candidates=[{...common,sesionId:supplied||`${fecha}/`,sesionExplicita:!!supplied,horaLocal:null},{...common,sesionId:sesion||`${fecha}/sin-hora`,sesionExplicita,horaLocal:input.horaLocal||null}];
-   for(const guessed of new Set(candidates.map(eventIdentity))){const hit=await this.store.get('eventos',guessed);if(hit)add(hit,'identidad_calculada');}
+   for(const guessed of new Set(candidates.map(eventIdentity))){const hit=await this.store.get('eventos',guessed);if(hit&&!esRetirado(hit.data))add(hit,'identidad_calculada');}
   }
   const pedido=input.limite===LIMITE_ANTIGUO_MAXIMO?null:input.limite;
   const limite=Math.min(Math.max(pedido||UNIVERSE_MAX_DOCS,100),UNIVERSE_MAX_DOCS);
@@ -646,6 +646,7 @@ export class EventService {
      escaneados++;const d=r.data;
      if(d.prueba===true)estado.prueba++;else if(d.retirado===true)estado.retirados++;else if(d.verificationStatus==='cancelado'||/cancel/i.test(String(d.estado||'')))estado.cancelados++;else estado.vigentes++;
      if(d.prueba===true&&!String(input.titulo||'').startsWith('[PRUEBA]')){omitidasPrueba++;return;}
+     if(esRetirado(d))return;
      const dUrls=[...(d.fuentes||[]).map(s=>s.url),d.link,d.enlace_original].filter(Boolean);
      const dSourceIds=(d.fuentes||[]).map(s=>s.sourceId).filter(Boolean);
      const dTitulo=normalizeText(leg(d,'titulo','nombre')),dCity=normalizeText(leg(d,'city','ciudad')||(typeof d.ubicacion==='string'?d.ubicacion:d.ubicacion?.municipio));
