@@ -285,3 +285,8 @@ Pruebas reproducibles: `FIRESTORE_EMULATOR_HOST=127.0.0.1:8686 AMALIA_TEST_PUBLI
 - `buscar_duplicados_global` guarda en memoria el último barrido completo (solo los campos de las reglas). Mientras la guardia del catálogo no cambie y la copia tenga menos de `AMALIA_DUP_CACHE_MS` (120 s por defecto; `0` lo desactiva), las siguientes búsquedas se evalúan en memoria (`estrategia: 'cache'`) en vez de releer toda la colección. Cualquier alta o edición mueve la guardia y fuerza un barrido nuevo.
 - `AMALIA_DUP_INDEXADO` pasa a estar ACTIVO por defecto (`0` lo apaga): el servidor escribe `urlsFuente`/`sourceIdsFuente`. La ruta indexada sigue sin usarse hasta que `rellenar_urls_fuente.mjs --aplicar` deja la marca `amalia_catalog_guard/indice_urls`.
 - Test: `tests/dup-cache.test.mjs`.
+
+## 2.27.1 — las fichas retiradas no bloquean altas
+- `esRetirado` (dedup_amalia.mjs): `retirado: true` o `estado` legacy «retirado/a». Se ignoran en `escanearDuplicados` (admisión vía candidateUniverse y writers externos con vecinos_dedup), en `buscar_duplicados_global` (barrido, caché e indexada; siguen contando en `alcance.composicion.retirados`) y en las coincidencias por identidad calculada y reserva de origen.
+- Una ficha retirada con la MISMA identidad calculada sigue sin poder re-crearse por alta (`event_retired`): se usa `recuperar_evento`.
+- Test: `tests/retirados-no-bloquean.test.mjs`.

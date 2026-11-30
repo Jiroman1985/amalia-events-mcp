@@ -133,6 +133,8 @@ export function identidadesCalculadas(candidato) {
  const candidates=[{...common,sesionId:sesion||`${fecha}/`,sesionExplicita:!!sesion,horaLocal:null},{...common,sesionId:sesion||`${fecha}/sin-hora`,sesionExplicita:candidato.sesionExplicita ?? !!sesion,horaLocal:candidato.horaLocal||null}];
  return [...new Set(candidates.map(eventIdentity))];
 }
+/** Ficha retirada (retirar_evento/fusión, o legacy estado «retirado»): no cuenta como duplicado ni bloquea altas nuevas. */
+export const esRetirado = d => !!d && (d.retirado===true || /^retirad/i.test(String(d.estado||'')));
 export function escanearDuplicados(candidato, docs, {limite=100000, reservas=[]}={}) {
  const urls=(candidato.fuentes||[]).map(s=>String(s.url)).filter(Boolean);
  const sourceIds=(candidato.fuentes||[]).map(s=>s.sourceId).filter(Boolean).map(String);
@@ -140,12 +142,13 @@ export function escanearDuplicados(candidato, docs, {limite=100000, reservas=[]}
  const fecha=candidato.fechaLocal||null, sesion=candidato.sesionId||null;
  const found=new Map();
  const add=(r,motivo)=>{const cur=found.get(r.eventId||r.id)||{row:r,motivos:[]};if(!cur.motivos.includes(motivo))cur.motivos.push(motivo);found.set(r.eventId||r.id,cur);};
- if(candidato.origen){const k=originKey(candidato.origen);const held=reservas.find(rv=>(rv.id||rv.reservaId)===k);if(held){const ev=docs.find(d=>(d.eventId||d.id)===held.eventId);if(ev)add(ev,'reserva_origen_exacta');}}
- for(const guessed of identidadesCalculadas(candidato)){const hit=docs.find(d=>(d.eventId||d.id)===guessed);if(hit)add(hit,'identidad_calculada');}
+ if(candidato.origen){const k=originKey(candidato.origen);const held=reservas.find(rv=>(rv.id||rv.reservaId)===k);if(held){const ev=docs.find(d=>(d.eventId||d.id)===held.eventId);if(ev&&!esRetirado(ev.data||ev))add(ev,'reserva_origen_exacta');}}
+ for(const guessed of identidadesCalculadas(candidato)){const hit=docs.find(d=>(d.eventId||d.id)===guessed);if(hit&&!esRetirado(hit.data||hit))add(hit,'identidad_calculada');}
  let escaneados=0,exhaustivo=true;
  for(const r of docs){
   if(escaneados>=limite){exhaustivo=false;break;}
   escaneados++;const d=r.data||r;
+  if(esRetirado(d))continue;
   const dUrls=[...(d.fuentes||[]).map(s=>s.url),d.link,d.enlace_original].filter(Boolean);
   const dSourceIds=(d.fuentes||[]).map(s=>s.sourceId).filter(Boolean);
   const dTitulo=normalizeText(leg(d,'titulo','nombre')),dCity=normalizeText(leg(d,'city','ciudad')||(typeof d.ubicacion==='string'?d.ubicacion:d.ubicacion?.municipio));
