@@ -19,6 +19,7 @@ import { conPlazo,DomainError,authorize,authorizeCapture,fail,hash,id,httpsUrl,d
 import { readRegistry,buscarFuente,registrarFuente,actualizarFuente,CANALES,AMBITOS } from './registro-fuentes.mjs';
 import { conIdentidad } from './identidad.mjs';
 import { buscarEventosPublicos, incluyeSinVerificar } from './busqueda-publica.mjs';
+import { crearAccesoPublico } from './publico.mjs';
 import { publicarTarea,actualizarTarea,listarTareas,misTareas,resumenTareas } from './tareas.mjs';
 import { publicar,responder,listar as listarTablon,misPendientes,marcarLeido,resolver as resolverHilo,decidirHilo,barrido as barridoTablon,TIPOS as TABLON_TIPOS } from './tablon.mjs';
 import { listarZonas,asignarZona,asignarZonasLote,reasignarFuentesZona,repartirFuentes } from './zonas.mjs';
@@ -34,7 +35,7 @@ process.on('uncaughtException',err=>{console.error(JSON.stringify({event:'uncaug
 process.on('unhandledRejection',reason=>{console.error(JSON.stringify({event:'unhandled_rejection',code:reason?.code||null,message:String(reason?.message||reason).slice(0,200)}));});
 
 
-export const VERSION='2.25.25';
+export const VERSION='2.25.26';
 const ID=z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),BUSINESS={negocioId:ID},EVENT={...BUSINESS,eventId:ID},PIECE={...BUSINESS,pieceId:ID};
 const RIGHTS=z.object({status:z.enum(['unknown','owned','licensed','permission','public_domain']),evidence:z.string().max(2000).optional(),credit:z.string().max(500).optional()});
 const SOURCE=z.object({url:z.string().url(),checkedAt:z.string().datetime({offset:true}).nullable().optional(),sourceId:z.string().max(300).optional()});
@@ -177,7 +178,7 @@ export function authenticate(header,registry){if(!header?.startsWith('Bearer '))
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function readBody(req,max=65536){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>max)fail('request_too_large');chunks.push(chunk);}return Buffer.concat(chunks).toString('utf8');}
 function json(res,status,value){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(value));}
-export function createApp(ctx,registry){return createServer(async(req,res)=>{
+export function createApp(ctx,registry){const publico=process.env.AMALIA_PUBLICO_SIN_CLAVE==='1'?crearAccesoPublico(ctx.store,{version:VERSION}):null;return createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/health'&&req.method==='GET')return json(res,200,{ok:true,service:'amalia-events-mcp',version:VERSION,canonicalStore:'Firestore/eventos',admission:'guarded',publicationPaused:ctx.editorial.pausedNow()});
@@ -190,6 +191,7 @@ export function createApp(ctx,registry){return createServer(async(req,res)=>{
    const {piece:p,account}=ctx.editorial.review(review[1]);const asset=p.assetId?ctx.media.get(p.assetId,p.negocioId,{id:'review',actions:['read'],businesses:[p.negocioId]}):null;
    res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer','x-robots-tag':'noindex','content-security-policy':"default-src 'none'; img-src 'self' https://firebasestorage.googleapis.com; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});res.end(`<!doctype html><html lang="es"><meta name="viewport" content="width=device-width"><title>Revisión AMALIA</title><style>body{font:20px system-ui;max-width:760px;margin:40px auto;padding:20px;line-height:1.5}img{max-width:100%}pre{white-space:pre-wrap}button,input{font:inherit;padding:12px}button{background:#135844;color:white;border:0;border-radius:8px}</style><h1>Revisar publicación</h1><p>Cuenta: <strong>${escape(account.username)}</strong> · ${escape(p.channel)}</p><p>Fecha: ${escape(p.scheduledAt||'Al solicitar su publicación')}</p>${asset?`<img src="${escape(asset.url)}" alt="Imagen de la publicación"><p>Crédito: ${escape(asset.rights.credit)}</p>`:''}<pre>${escape(p.caption)}</pre><p>${escape(p.cta?.url||'')}</p><form method="post"><label>Tu nombre <input name="reviewer" required maxlength="160"></label><p><button>Aprobar esta versión</button></p></form><p>Un cambio de texto, imagen, cuenta o fecha requerirá una nueva revisión.</p></html>`);return;
   }
+  if(publico&&url.pathname==='/publico/mcp')return await publico.atender(req,res);
   if(url.pathname!=='/mcp'||req.method!=='POST')return json(res,404,{error:'not_found'});
   if(req.headers.origin)return json(res,403,{error:'origin_forbidden'});
   const principal=authenticate(req.headers.authorization,registry);if(!principal)return json(res,401,{error:'unauthorized'});

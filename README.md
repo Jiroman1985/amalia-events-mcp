@@ -275,6 +275,10 @@ Pruebas reproducibles: `FIRESTORE_EMULATOR_HOST=127.0.0.1:8686 AMALIA_TEST_PUBLI
 ## 2.25.23
 - Corrige el corte a los 55 s de `buscar_fuente`, `registrar_fuente`, `resumen_fuentes` y el resto de herramientas del registro de fuentes: la lectura completa del registro competía con la carga del catálogo (CPU limitada) y no terminaba antes del plazo. Ahora el registro se sirve desde una copia («obsoleta mientras se revalida», hasta 10 min), se refresca por detrás, las escrituras propias se ven al instante y se precarga al arrancar.
 
+## 2.25.26
+
+Acceso MCP **sin autenticación** en `/publico/mcp`, activo solo con `AMALIA_PUBLICO_SIN_CLAVE=1`. Expone únicamente `buscar_eventos_publicos` (verificados y sin verificar, marcados), sin `negocioId`, `fuentes` ni campos internos. Caché de 5 min y topes globales (30 consultas/min, 1.000/día, 3 simultáneas). Para cerrarlo, quitar la variable y recrear el contenedor. `/mcp` sigue exigiendo token.
+
 ## 2.25.25
 
 `buscar_eventos_publicos` puede incluir eventos sin verificar para los accesos que tengan la acción `read_unverified` (hoy, `poke`). Salen marcados (`verificado:false`, `estadoVerificacion:"sin_verificar"`, `aviso`) y se excluyen cancelados, retirados, de prueba, inactivos y con conflictos. Para esos accesos la búsqueda recorre páginas internas hasta reunir `limit` resultados y los ordena por fecha. Los demás accesos no cambian: solo verificados.
