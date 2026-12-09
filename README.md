@@ -290,3 +290,24 @@ Pruebas reproducibles: `FIRESTORE_EMULATOR_HOST=127.0.0.1:8686 AMALIA_TEST_PUBLI
 - `esRetirado` (dedup_amalia.mjs): `retirado: true` o `estado` legacy «retirado/a». Se ignoran en `escanearDuplicados` (admisión vía candidateUniverse y writers externos con vecinos_dedup), en `buscar_duplicados_global` (barrido, caché e indexada; siguen contando en `alcance.composicion.retirados`) y en las coincidencias por identidad calculada y reserva de origen.
 - Una ficha retirada con la MISMA identidad calculada sigue sin poder re-crearse por alta (`event_retired`): se usa `recuperar_evento`.
 - Test: `tests/retirados-no-bloquean.test.mjs`.
+
+### Ensayo: lecturas acotadas del tablón
+
+`AMALIA_TABLON_LECTURA_ACOTADA=1` activa una ruta opcional para `mis_pendientes`,
+`listar_mensajes` por hilo y `marcar_leido` de un hilo. Apagado por defecto.
+No cambia la autorización, el cálculo de urgencias ni la lógica de autocierre de
+los hilos consultados. Las listas generales, el barrido periódico y «marcar todos»
+siguen por la ruta anterior. Una consulta acotada que falla no recorre el tablón ni
+devuelve una bandeja vacía.
+
+Antes de habilitar, ejecuta una sola vez `node verificar_tablon_acotado.mjs` en la
+misma base con el proyecto y credencial de lectura explícitos. Comprueba raíces,
+consulta los dos índices de campo único y emite solo recuentos. No habilitar si
+`activar` no es `true`, si hay actividad concurrente que invalide la comparación, o
+si el proceso no tiene su barrido de autocierre programado. La prueba lee una vez
+hasta 20.000 documentos, más las raíces; no automatizarla. No modifica datos.
+Comprobar paridad en un entorno de prueba antes del cambio de producción.
+
+Tras activar, vigilar durante 48 h lecturas de `tablon_agentes`, volumen de
+consultas, tiempos y errores. Ante una regresión, quitar la variable y reiniciar
+solo el MCP; no se necesita revertir datos ni borrar índices.
