@@ -302,7 +302,8 @@ test('la cola de auditoría muestra los dos eventos, los títulos y la propuesta
 // ---------- Revisión de código (2.25.2): propiedad de claves, fusión atómica, alias, rangos, genéricos, fechas ----------
 import { municipioClave, sesionesDeEvento, fechaHoraMadrid, setAliasDinamico, temporadaDeEvento } from '../clave-sesion.mjs';
 import { editarNegocio } from '../negocio-edicion.mjs';
-const mkMixto = () => { const store = new MemoryStore(), m = c => new EventService(store, { get() { throw Error('sin imagen'); } }, { warm: false, claves: c }); return { store, sombra: m('sombra'), bloquea: m('bloquea') }; };
+// El servicio «sombra» de estos fixtures conserva el comportamiento ANTERIOR (no bloquea por clave fuerte): se usa para fabricar duplicados que ya existían en el catálogo.
+const mkMixto = () => { const store = new MemoryStore(), m = (c, o = {}) => new EventService(store, { get() { throw Error('sin imagen'); } }, { warm: false, claves: c, ...o }); return { store, sombra: m('sombra', { claveFuerteBloquea: false }), bloquea: m('bloquea') }; };
 const retirar = async (ev, store, eventId, p = alfred) => { const row = await store.get('eventos', eventId); return ev.retire({ eventId, negocioId: 'b', expectedVersion: row.data.version || 0, motivo: 'duplicado', codigoConfirmacion: ev.confirmationCode(row) }, p); };
 const base1 = { city: 'Torrox', lugar: 'Villa de Torrox', fechaLocal: '2099-12-07', horaLocal: '18:00' };
 

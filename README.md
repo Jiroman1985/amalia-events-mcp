@@ -275,6 +275,18 @@ Pruebas reproducibles: `FIRESTORE_EMULATOR_HOST=127.0.0.1:8686 AMALIA_TEST_PUBLI
 ## 2.25.23
 - Corrige el corte a los 55 s de `buscar_fuente`, `registrar_fuente`, `resumen_fuentes` y el resto de herramientas del registro de fuentes: la lectura completa del registro competía con la carga del catálogo (CPU limitada) y no terminaba antes del plazo. Ahora el registro se sirve desde una copia («obsoleta mientras se revalida», hasta 10 min), se refresca por detrás, las escrituras propias se ven al instante y se precarga al arrancar.
 
+## 2.25.27
+
+**Colisión exacta de clave fuerte = duplicado, también en modo `sombra`.** Caso de control: «Belén Viviente de Elche» (26-12, 11:00, Hort del Xocolater). Con el título decorado («… 2026», «… en el Hort del Xocolater») el filtro principal solo lo veía como `posible_duplicado` (informativo, `admisible:true`), mientras `clavesSombra` devolvía `bloquea` por `misma_clave_fuerte` contra la ficha existente: el alta creaba un duplicado.
+
+- `scanAdmisionFicha` (la usan `preparar_admision` y `admitir_candidato`) añade a las coincidencias bloqueantes las de las claves con `confianza:exacta` y motivo `misma_clave_fuerte` (mismo municipio, fecha, hora y recinto, título igual o parecido, ficha activa). `preparar_admision` devuelve `admisible:false` con `explicacion` y `ayuda`; `admitir_candidato` vuelve a comprobarlo y rechaza con `duplicate_event_conflict` (estado `review_required`, recibo consultable) antes de escribir. Un hash preparado antes del cambio no sirve: la admisión no compara el hash hasta haber pasado esta comprobación. Sin lecturas nuevas: reutiliza la consulta por municipio+fecha que la sombra ya hacía.
+- Siguen sin bloquear (solo informativos en sombra): cola/dudosas, otra hora u otro recinto, ficha con periodo frente a sesión suelta, título distinto con la misma clave.
+- Reenvío idempotente: se resuelve antes (recibo por `requestId` o ficha ya existente) y la ficha propia nunca choca consigo misma.
+- Si la comprobación de claves no puede ejecutarse: `dedup_check_unavailable` (no se escribe nada; reintentar).
+- Interruptor: `AMALIA_CLAVE_FUERTE_BLOQUEA=0` restaura el comportamiento anterior sin cambiar de imagen (por defecto activo). En modo `bloquea` no hace falta (ya decide por claves).
+- Tests: `tests/clave-fuerte-admision.test.mjs` (12) y `tests/tablon-acotado.test.mjs` (4). Los fixtures de `claves-duplicados.test.mjs` que fabrican un duplicado con el servicio en sombra usan `claveFuerteBloquea:false`.
+- Este commit parte de la instantánea del código en producción (imagen `tablon-acotado-20261209-v1`): `sources-reader.mjs` (perfiles públicos), el parche «Copiar» (`varianteRecintoEnMismaSesion`) y las lecturas acotadas del tablón no estaban en ninguna rama.
+
 ## 2.25.26
 
 Acceso MCP **sin autenticación** en `/publico/mcp`, activo solo con `AMALIA_PUBLICO_SIN_CLAVE=1`. Expone únicamente `buscar_eventos_publicos` (verificados y sin verificar, marcados), sin `negocioId`, `fuentes` ni campos internos. Caché de 5 min y topes globales (30 consultas/min, 1.000/día, 3 simultáneas). Para cerrarlo, quitar la variable y recrear el contenedor. `/mcp` sigue exigiendo token.

@@ -24,7 +24,7 @@ export const CAMPOS_DUPLICADOS=['negocioId','titulo','nombre','city','ciudad','u
 // `limite` admitía como máximo 5000 y hay clientes que lo envían queriendo decir «todo»: ese valor exacto ya no recorta.
 const LIMITE_ANTIGUO_MAXIMO=5000;
 export class EventService {
- constructor(store,media,options={}) {this.dupPlazoMs=options.dupPlazoMs??DUP_PLAZO_MS;this.dupIndexado=options.dupIndexado??process.env.AMALIA_DUP_INDEXADO==='1';this.clavesModo=options.claves??process.env.AMALIA_CLAVES??'off';this.store=store;this.media=media;this.programs=options.programs||new ProgramAdmission(store);this.inflight=new Map();this.outcomes=new Map();this.registryOptions={...registryCutoffConfig(options.registryCutoff),now:options.now};if(typeof store.listAll==='function'&&options.warm!==false&&this.clavesModo!=='bloquea'){const write=store.write.bind(store);store.write=async(...a)=>{const r=await write(...a);if(a[0]==='eventos'){const patched=await this.patchUniverse(a,r).catch(()=>false);if(!patched)setTimeout(()=>this.warm(),0);}return r;};setTimeout(()=>this.warm(),0);}}
+ constructor(store,media,options={}) {this.dupPlazoMs=options.dupPlazoMs??DUP_PLAZO_MS;this.dupIndexado=options.dupIndexado??process.env.AMALIA_DUP_INDEXADO==='1';this.clavesModo=options.claves??process.env.AMALIA_CLAVES??'off';this.claveFuerteBloquea=options.claveFuerteBloquea??process.env.AMALIA_CLAVE_FUERTE_BLOQUEA!=='0';this.store=store;this.media=media;this.programs=options.programs||new ProgramAdmission(store);this.inflight=new Map();this.outcomes=new Map();this.registryOptions={...registryCutoffConfig(options.registryCutoff),now:options.now};if(typeof store.listAll==='function'&&options.warm!==false&&this.clavesModo!=='bloquea'){const write=store.write.bind(store);store.write=async(...a)=>{const r=await write(...a);if(a[0]==='eventos'){const patched=await this.patchUniverse(a,r).catch(()=>false);if(!patched)setTimeout(()=>this.warm(),0);}return r;};setTimeout(()=>this.warm(),0);}}
  // Precalienta la caché del catálogo tras cada commit a `eventos`, para que la siguiente preparación no espere la lectura completa.
  // Tras una escritura propia con precondición de guardia (admisión, ediciones con escaneo) nadie más ha escrito entre la guardia leída y este commit:
  // se relee SOLO ese documento y se aplica a la caché en vez de recargar los ~4.000 eventos. Cualquier otra escritura invalida la caché.
@@ -305,6 +305,23 @@ export class EventService {
   const decision=bloq.size?'bloquea':cola.size?'cola':'libre';
   return {coincidencias,informativas:[],escaneados:0,exhaustivo:true,claves:{modo:this.clavesModo,decision,calculadas:claves.map(c=>({clave:c.data.clave,fuerza:c.data.fuerza})),consultas:cache.size}};
  }
+/**
+  * Única decisión de las claves que bloquea aunque el modo sea «sombra»: colisión EXACTA de clave fuerte (mismo municipio, fecha, hora y recinto) con una
+  * ficha activa de título igual o parecido. Es la misma sesión: se añade a las coincidencias bloqueantes del filtro principal, así que preparar_admision
+  * devuelve admisible:false y admitir_candidato lo vuelve a comprobar (duplicate_event_conflict) antes de escribir, con la guardia y las precondiciones de siempre.
+  * El resto de decisiones de las claves (cola, dudosas, otras horas, ficha con periodo frente a sesión suelta) siguen siendo solo informativas en sombra.
+  */
+ aplicarClaveFuerte(scan,sombra) {
+  const fuertes=(sombra.coincidencias||[]).filter(c=>c.confianza==='exacta'&&c.motivos?.includes('misma_clave_fuerte'));
+  for(const c of fuertes){
+   const explicacion='Misma sesión que la ficha '+c.eventId+': mismo municipio, fecha'+(c.sesion?' ('+c.sesion+')':'')+', hora y recinto, con título igual o parecido. Si es otra función distinta, su hora o su recinto reales tienen que diferir.';
+   const ya=scan.coincidencias.find(x=>x.eventId===c.eventId);
+   if(ya){if(!ya.motivos.includes('misma_clave_fuerte'))ya.motivos.push('misma_clave_fuerte');ya.confianza='exacta';ya.explicacion=ya.explicacion||explicacion;}
+   else scan.coincidencias.push({eventId:c.eventId,motivos:['misma_clave_fuerte'],confianza:'exacta',...(c.sesion?{sesion:c.sesion}:{}),explicacion});
+  }
+  if(fuertes.length){scan.coincidencias.sort((a,b)=>a.eventId<b.eventId?-1:a.eventId>b.eventId?1:0);scan.ayuda='Hay una ficha activa en la misma sesión (clave fuerte). No se admite el duplicado; si es una función distinta, corrige la hora o el recinto.';}
+  return scan;
+ }
  async scanAdmisionFicha(e,input,{requireOpen=false}={}) {
   if(this.clavesModo==='bloquea'){
    if(input.confirmarOtraSesion)fail('invalid_field',{campo:'confirmarOtraSesion',ayuda:'Ningún agente puede saltarse un aviso de duplicado. Si crees que es otra sesión distinta, la decisión es de Alfred: queda en la cola revisar_candidatos.'});
@@ -313,7 +330,9 @@ export class EventService {
   }
   const universe=await this.candidateUniverse(e,{requireOpen}),scan=this.scanFicha(e,universe,input.confirmarOtraSesion);
   if(this.clavesModo==='sombra'){
-   try{const sombra=await this.scanPorClaves(e);scan.clavesSombra={decision:sombra.claves.decision,coincidencias:sombra.coincidencias};console.log(JSON.stringify({event:'claves_sombra',eventId:eventIdentity(e),actual:scan.coincidencias.length?'bloquea':'libre',claves:sombra.claves.decision,coincidenciasClaves:sombra.coincidencias.map(c=>c.eventId)}));}catch(err){console.error(JSON.stringify({event:'claves_sombra_error',error:err?.code||'error'}));}
+   let sombra=null;
+   try{sombra=await this.scanPorClaves(e);scan.clavesSombra={decision:sombra.claves.decision,coincidencias:sombra.coincidencias};console.log(JSON.stringify({event:'claves_sombra',eventId:eventIdentity(e),actual:scan.coincidencias.length?'bloquea':'libre',claves:sombra.claves.decision,coincidenciasClaves:sombra.coincidencias.map(c=>c.eventId)}));}catch(err){console.error(JSON.stringify({event:'claves_sombra_error',error:err?.code||'error'}));if(this.claveFuerteBloquea)fail('dedup_check_unavailable',{ayuda:'No se pudo comprobar la clave de sesión contra las fichas existentes. No se ha escrito nada: reintenta en unos segundos con el mismo requestId.',revision:false});}
+   if(this.claveFuerteBloquea&&sombra)this.aplicarClaveFuerte(scan,sombra);
   }
   return {guard:universe.guard,scan};
  }
