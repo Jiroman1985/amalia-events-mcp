@@ -34,7 +34,7 @@ const text = (v, min, max, code) => { if (typeof v !== 'string') fail(code); con
 const limita = p => { const t = Date.now(), l = (recientes.get(p.id) || []).filter(x => t - x < VENTANA_MS); if (l.length >= MAX_POR_VENTANA) fail('board_rate_limited', { ayuda: `Máximo ${MAX_POR_VENTANA} mensajes cada 10 minutos por agente.` }); l.push(t); recientes.set(p.id, l); };
 const nuevoId = () => 'msg_' + Date.now().toString(36).padStart(9, '0') + randomBytes(3).toString('hex');
 
-async function todos(store, col) { const rows = []; let cursor = null; for (;;) { const page = await store.list(col, { cursor, limit: 500 }); if (!Array.isArray(page)) fail('incomplete_scan'); rows.push(...page); if (rows.length > 20000) fail('incomplete_scan'); if (page.length < 500) break; cursor = page.at(-1).id; } return rows; }
+async function todos(store, col, opciones = {}) { const rows = []; let cursor = null; for (;;) { const page = await store.list(col, { ...opciones, cursor, limit: 500 }); if (!Array.isArray(page)) fail('incomplete_scan'); rows.push(...page); if (rows.length > 20000) fail('incomplete_scan'); if (page.length < 500) break; cursor = page.at(-1).id; } return rows; }
 function destinatarios(v, tipo, def) {
   let d = v == null ? def : v; if (!Array.isArray(d) || d.length < 1 || d.length > 12) fail('board_destinatarios_invalidos', { ayuda: 'Lista de 1 a 12 agentes (alfred, conchi, amalia, hark, lola, rene, noodle…) o ["todos"].' });
   d = [...new Set(d.map(x => agenteCanonico(String(x).toLowerCase().trim())))]; if (d.some(x => x !== 'todos' && !AGENTE_RE.test(x))) fail('board_destinatarios_invalidos');
@@ -88,13 +88,46 @@ function agrupar(rows) {
 }
 const dirigidoA = (raiz, yo) => raiz.destinatarios.includes('todos') || raiz.destinatarios.includes(yo) || raiz.agente === yo || (yo === 'alfred' && A_ALFRED.has(raiz.tipo));
 
-export async function listar(store, input, principal, { now = () => new Date().toISOString() } = {}) {
-  leer(principal); const yo = agenteDe(principal.id), hilos = agrupar(await todos(store, COL)); await autocerrarSeguro(store, hilos, now); const lect = await lecturasDe(store, yo);
+const modoAcotado = () => process.env.AMALIA_TABLON_LECTURA_ACOTADA === '1';
+const porHilo = (store, hilo) => todos(store, COL, { eq: { hilo } });
+const CAMPOS_RAIZ = ['hilo', 'es_raiz', 'estado', 'tipo', 'destinatarios', 'agente'];
+// Se seleccionan raíces en Firestore y se filtra la identidad en servidor para respetar alias históricos y «todos».
+async function filasPendientes(store, yo) {
+  const raices = await todos(store, COL, { eq: { es_raiz: true }, fields: CAMPOS_RAIZ });
+  const ids = raices.filter(r => r.data.estado === 'abierto' && r.data.hilo && dirigidoA({
+    ...r.data, agente: agenteCanonico(r.data.agente), destinatarios: (r.data.destinatarios || []).map(agenteCanonico)
+  }, yo)).map(r => r.data.hilo);
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 4) {
+    for (const lote of await Promise.all(ids.slice(i, i + 4).map(hilo => porHilo(store, hilo)))) {
+      rows.push(...lote);
+      if (rows.length > 20000) fail('incomplete_scan');
+    }
+  }
+  return rows.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+// Comprobación previa de solo lectura: sin raíces bien formadas la ruta acotada podría omitir hilos históricos.
+export function comprobarRaicesTablon(rows) {
+  let incompatibles = rows.filter(r => !r.data?.hilo).length;
+  const hilos = agrupar(rows);
+  for (const [id, l] of hilos) {
+    const raices = l.filter(x => x.es_raiz === true);
+    if (raices.length !== 1 || raices[0].id !== id) incompatibles++;
+  }
+  return { documentos: rows.length, hilos: hilos.size, incompatibles };
+}
+
+export async function listar(store, input, principal, { now = () => new Date().toISOString(), acotado = modoAcotado() } = {}) {
+  leer(principal); const yo = agenteDe(principal.id);
+  const hilos = agrupar(await (input.hilo && acotado ? porHilo(store, input.hilo) : todos(store, COL)));
+  await autocerrarSeguro(store, hilos, now);
   if (input.hilo) {
     const l = hilos.get(input.hilo); if (!l) fail('board_hilo_no_encontrado', { hilo: input.hilo });
     const r0 = l.find(x => x.es_raiz) || l[0];
     return { hilo: input.hilo, estado: r0.estado, asunto: r0.asunto, ...resumenHilo(r0), mensajes: l.map(resumenMsg) };
   }
+  const lect = await lecturasDe(store, yo);
   const desde = input.desde || null, out = [];
   for (const [id, l] of hilos) {
     const raiz = l.find(x => x.es_raiz) || l[0], ultimo = l.at(-1);
@@ -113,8 +146,8 @@ export async function listar(store, input, principal, { now = () => new Date().t
 }
 
 /** Lo que tengo que mirar: hilos abiertos dirigidos a mí con mensajes sin leer, o que esperan mi respuesta. */
-export async function misPendientes(store, principal, { now = () => new Date().toISOString() } = {}) {
-  leer(principal); const yo = agenteDe(principal.id), hilos = agrupar(await todos(store, COL)); await autocerrarSeguro(store, hilos, now); const lect = await lecturasDe(store, yo), items = [];
+export async function misPendientes(store, principal, { now = () => new Date().toISOString(), acotado = modoAcotado() } = {}) {
+  leer(principal); const yo = agenteDe(principal.id), hilos = agrupar(await (acotado ? filasPendientes(store, yo) : todos(store, COL))); await autocerrarSeguro(store, hilos, now); const lect = await lecturasDe(store, yo), items = [];
   for (const [id, l] of hilos) {
     const raiz = l.find(x => x.es_raiz) || l[0]; if (raiz.estado !== 'abierto' || !dirigidoA(raiz, yo)) continue;
     const visto = lect.hilos[id] || '', sinLeer = l.filter(x => x.agente !== yo && x.creado_en > visto).length;
@@ -126,8 +159,10 @@ export async function misPendientes(store, principal, { now = () => new Date().t
   return { agente: yo, total: items.length, urgentes: items.filter(i => i.prioridad === 'urgente').length, requierenAtencion: items.filter(i => i.requiereAtencion).length, pendientes: items };
 }
 
-export async function marcarLeido(store, input, principal, { now = () => new Date().toISOString() } = {}) {
-  leer(principal); const yo = agenteDe(principal.id), hilos = agrupar(await todos(store, COL)), ids = input.todos === true ? [...hilos.keys()] : [input.hilo];
+export async function marcarLeido(store, input, principal, { now = () => new Date().toISOString(), acotado = modoAcotado() } = {}) {
+  leer(principal);
+  if (input.todos !== true && !input.hilo) fail('board_hilo_no_encontrado', { hilo: null });
+  const yo = agenteDe(principal.id), hilos = agrupar(await (acotado && input.todos !== true ? porHilo(store, input.hilo) : todos(store, COL))), ids = input.todos === true ? [...hilos.keys()] : [input.hilo];
   if (!input.todos && (!input.hilo || !hilos.has(input.hilo))) fail('board_hilo_no_encontrado', { hilo: input.hilo || null });
   for (let intento = 0; intento < 3; intento++) {
     const { row, hilos: vistos } = await lecturasDe(store, yo), t = now(); const nuevo = { ...vistos }; for (const id of ids) nuevo[id] = t;

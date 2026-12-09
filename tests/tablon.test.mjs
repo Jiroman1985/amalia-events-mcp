@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publicar, responder, listar, misPendientes, marcarLeido, resolver, decidirHilo, agenteDe, recalcularAtencion, planAtencion, barrido, CAMPO_ATENCION } from '../tablon.mjs';
+import { publicar, responder, listar, misPendientes, marcarLeido, resolver, decidirHilo, agenteDe, recalcularAtencion, planAtencion, barrido, comprobarRaicesTablon, CAMPO_ATENCION } from '../tablon.mjs';
 import { listarZonas, asignarZona, reasignarFuentesZona } from '../zonas.mjs';
 
 class Store {
   constructor(seed = []) { this.docs = new Map(seed.map(r => [r.col + '/' + r.id, { id: r.id, data: r.data, updateTime: '1' }])); this.writes = []; this.n = 1; }
   async get(c, id) { const r = this.docs.get(c + '/' + id); return r ? { id, data: structuredClone(r.data), updateTime: r.updateTime } : null; }
-  async list(c, { cursor, limit = 500 } = {}) { return [...this.docs].filter(([k]) => k.startsWith(c + '/')).map(([, r]) => r).sort((a, b) => (a.id < b.id ? -1 : 1)).filter(r => !cursor || r.id > cursor).slice(0, limit).map(r => ({ id: r.id, data: structuredClone(r.data), updateTime: r.updateTime })); }
+  async list(c, { cursor, limit = 500, eq = {}, fields } = {}) { return [...this.docs].filter(([k]) => k.startsWith(c + '/')).map(([, r]) => r).sort((a, b) => (a.id < b.id ? -1 : 1)).filter(r => (!cursor || r.id > cursor) && Object.entries(eq).every(([k,v]) => r.data[k] === v)).slice(0, limit).map(r => ({ id: r.id, data: structuredClone(fields ? Object.fromEntries(fields.map(k => [k,r.data[k]])) : r.data), updateTime: r.updateTime })); }
   async write(c, id, data, o = {}) {
     const k = c + '/' + id, cur = this.docs.get(k);
     if (o.create && cur) { const e = new Error('version_conflict'); e.code = 'version_conflict'; throw e; }
@@ -283,4 +283,52 @@ test('responder: no se puede dirigir a un agente de baja, y las respuestas por d
   const d = await decidirHilo(s, { hilo: 'msg_viejo1', decision: 'Cerrado por baja de Alfie' }, adm, { now }); assert.equal(d.decidido, true);
   const dec = [...s.docs.values()].find(x => x.data.tipo === 'decision'); assert.ok(!dec.data.destinatarios.includes('alfie'));
   assert.equal((await listar(s, { hilo: 'msg_viejo1' }, adm)).mensajes[0].autor, 'alfie', 'el autor histórico se sigue leyendo');
+});
+
+test('bandeja acotada: mismas urgencias, alias legados, avisos y respuestas con menos documentos', async () => {
+  const iso = '2026-11-21T10:00:00.000Z', relojFijo = () => '2026-11-21T10:30:00.000Z';
+  const base = (hilo, parche = {}) => ({id:hilo,hilo,es_raiz:true,agente:'hark',autor:'hark',
+    destinatarios:['otro'],estado:'abierto',tipo:'duda',creado_en:iso,prioridad:'normal',texto:'dato',asunto:'asunto',...parche});
+  const doc = (id,data) => ({col:'tablon_agentes',id,data});
+  const fixture = [
+    doc('a',base('a',{tipo:'ayuda',prioridad:'urgente'})),
+    doc('b',base('b',{tipo:'nota',destinatarios:['todos']})),
+    doc('c',base('c',{tipo:'evento',destinatarios:['alfred-altas']})),
+    doc('resp',base('c',{id:'resp',es_raiz:false,agente:'alfred-ediciones',autor:'alfred-ediciones'})),
+    ...Array.from({length:1400},(_,i) => {
+      const hilo='historico'+i;
+      return [doc(hilo,base(hilo,{estado:'resuelto'})),
+        ...Array.from({length:2},(_,j) => doc(hilo+'r'+j,base(hilo,{id:hilo+'r'+j,es_raiz:false})))];
+    }).flat()
+  ];
+  class StoreMedido extends Store {
+    leidos = 0;
+    async list(c,o) { const r = await super.list(c,o); this.leidos += r.length; return r; }
+  }
+  const anterior = new StoreMedido(fixture), nuevo = new StoreMedido(fixture);
+  const a = await misPendientes(anterior,alfredAltas,{now:relojFijo,acotado:false});
+  const b = await misPendientes(nuevo,alfredAltas,{now:relojFijo,acotado:true});
+  assert.deepEqual(b,a);
+  assert.deepEqual(new Set(b.pendientes.map(x=>x.hilo)),new Set(['a','b','c']));
+  assert.equal(b.urgentes,1);
+  assert.equal(b.pendientes.find(x=>x.hilo==='c').esperaMiRespuesta,false);
+  assert.ok(nuevo.leidos < anterior.leidos * 0.35);
+  nuevo.leidos = 0;
+  assert.deepEqual(await listar(nuevo,{hilo:'c'},alfred,{now:relojFijo,acotado:true}), await listar(anterior,{hilo:'c'},alfred,{now:relojFijo,acotado:false}));
+  assert.equal(nuevo.leidos,2);
+  assert.equal((await marcarLeido(nuevo,{hilo:'c'},alfred,{now:relojFijo,acotado:true})).leido,1);
+  assert.equal((await misPendientes(nuevo,alfred,{now:relojFijo,acotado:true})).pendientes.some(x=>x.hilo==='c'),false);
+  assert.equal(await code(listar(nuevo,{hilo:'c'},sinBoard,{acotado:true})),'forbidden');
+});
+
+test('la comprobación prohíbe activar con hilos huérfanos, raíces duplicadas o sin hilo', () => {
+  const row = (id,hilo,es_raiz) => ({id,data:{id,hilo,es_raiz}});
+  assert.deepEqual(comprobarRaicesTablon([row('a','a',true),row('r','a',false)]),{documentos:2,hilos:1,incompatibles:0});
+  assert.equal(comprobarRaicesTablon([row('a','a',false),row('x','h',true),row('y','h',true),row('z',null,true)]).incompatibles,3);
+});
+
+test('si falla la consulta acotada da error sin barrer ni declarar la bandeja vacía', async () => {
+  const s = new Store();
+  s.list = async(_c,o) => { assert.deepEqual(o.eq,{es_raiz:true}); throw Object.assign(new Error('consulta fallida'),{code:'firestore_http_403'}); };
+  assert.equal(await code(misPendientes(s,alfred,{acotado:true})),'firestore_http_403');
 });

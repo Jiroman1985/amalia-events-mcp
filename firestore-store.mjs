@@ -46,7 +46,7 @@ export class FirestoreStore {
   async get(collection,key) { const d=await this.request(`/${collection}/${id(key)}`);return d?{id:key,data:decodeFields(d.fields),updateTime:d.updateTime}:null; }
   async list(collection,{business,cursor,limit=50,name,city,estado,endAt,requestId,eq,contiene,fields}={}) {
     const filters=[];
-    for(const [campo,valor] of Object.entries(eq||{})){if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(campo))fail('invalid_field',{campo});filters.push({fieldFilter:{field:{fieldPath:campo},op:'EQUAL',value:{stringValue:String(valor)}}});}if(business)filters.push({fieldFilter:{field:{fieldPath:'negocioId'},op:'EQUAL',value:{stringValue:business}}});
+    for(const [campo,valor] of Object.entries(eq||{})){if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(campo))fail('invalid_field',{campo});filters.push({fieldFilter:{field:{fieldPath:campo},op:'EQUAL',value:typeof valor==='boolean'?{booleanValue:valor}:{stringValue:String(valor)}}});}if(business)filters.push({fieldFilter:{field:{fieldPath:'negocioId'},op:'EQUAL',value:{stringValue:business}}});
     if(name)filters.push({fieldFilter:{field:{fieldPath:'nombre'},op:'EQUAL',value:{stringValue:name}}});
     if(requestId)filters.push({fieldFilter:{field:{fieldPath:'requestId'},op:'EQUAL',value:{stringValue:requestId}}});
     if(estado)filters.push({fieldFilter:{field:{fieldPath:'estado'},op:'EQUAL',value:{stringValue:estado}}});
