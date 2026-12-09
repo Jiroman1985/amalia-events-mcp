@@ -2,7 +2,7 @@ import {clavesDeEvento,claveSesion,decidirSesion,normalizarUrl,sesionesDeEvento,
 import {encolarRevision,resumenCola} from './cola-revision.mjs';
 import {splitProvenance,prepareProvenance,provenanceProposal,assertReplayProvenance,registryCapabilities,registryCutoffConfig} from './registro-provenance.mjs';
 import {ProgramAdmission} from './program-admission.mjs';
-import { claveNombre, identidadesCalculadas, escanearDuplicados, informativaPorFuente, motivoSesion, horarioImplicitoDistinto, municipioDistintoAviso, reglaDuplicado, clasificarCoincidencias } from './dedup_amalia.mjs';
+import { claveNombre, identidadesCalculadas, escanearDuplicados, informativaPorFuente, motivoSesion, horarioImplicitoDistinto, municipioDistintoAviso, reglaDuplicado, varianteRecintoEnMismaSesion, clasificarCoincidencias } from './dedup_amalia.mjs';
 import { randomUUID } from 'node:crypto';
 import { agenteCanonico } from './identidad.mjs';
 import { assertAltaCompleta,normSesiones,conPlazo,DomainError,assertFuentePrimaria,mergeSources,tituloSoloForma,canonicalInputExtras,canonicalInput,eventIdentity,fingerprint,record,authorize,authorizeCapture,id,fail,hash,originKey,normalizeText } from './event-domain.mjs';
@@ -655,6 +655,7 @@ export class EventService {
      const cityConflict=city&&dCity&&dCity!==city;
      const sm=motivoSesion({sesionId:sesion,sesionExplicita,titulo:input.titulo,city:input.city,fechaLocal:fecha},r);if(sm)add(r,sm);
      const rg=reglaDuplicado(candRegla,r);if(rg==='duplicado')add(r,'duplicado_sesion');else if(rg==='parecido')add(r,'posible_duplicado');
+     else if(varianteRecintoEnMismaSesion(candRegla,r))add(r,'posible_duplicado_recinto_complejo');
      if(title&&fecha&&dFecha===fecha){
       if(dTitulo===title)add(r,city&&dCity&&dCity===city?'titulo_fecha_lugar':'titulo_fecha');
       else if(!cityConflict&&Math.min(dTitulo.length,title.length)>=12&&(dTitulo.includes(title)||title.includes(dTitulo)))add(r,'titulo_contenido');

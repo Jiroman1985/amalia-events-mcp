@@ -102,6 +102,34 @@ export function reglaDuplicado(candidato,row){
  if(mismosTerminos(ta,tb))return 'duplicado';
  return nombreParecido(t,dt)||solapeAlto(ta,tb)?'parecido':null;
 }
+// A short official title may be decorated by a human/agent, and a site can be
+// named by its campus or its precise hall. Surface that combination for review
+// only if both clocks, date and city agree; never merge or presume an exact match.
+export function varianteRecintoEnMismaSesion(candidato,row){
+ const d=row.data||row;
+ const fecha=candidato.fechaLocal, almacenada=leg(d,'fechaLocal','fecha_inicio')||d.dateTime?.slice(0,10);
+ const h=candidato.horaLocal, dh=horaDe(d);
+ if(!fecha||fecha!==almacenada||!h||h!==dh||!/^([01]\d|2[0-3]):[0-5]\d$/.test(h))return false;
+ const city=claveNombre(candidato.city);
+ if(!city||city!==ciudadDe(d))return false;
+ const l=claveNombre(candidato.lugar), dl=lugarDe(d);
+ if(!l||!dl||l===dl||l===city||dl===city)return false;
+ const [general,sala]=[l,dl].sort((a,b)=>a.length-b.length);
+ if(general.split(' ').length<2||!(' '+sala+' ').includes(' '+general+' '))return false;
+ const a=String(candidato.titulo||''),b=String(leg(d,'titulo','nombre')||'');
+ const x=claveNombre(a),y=claveNombre(b);
+ if(!x||!y)return false;
+ if(x===y)return x.length>=6;
+ // Require an explicit editorial delimiter, not a mere shared title prefix.
+ for(const [corto,largo] of [[x,b],[y,a]]){
+  const k=largo.search(/[:,|–—]|\s-\s/);
+  if(k<1||corto.length<6||claveNombre(largo.slice(0,k))!==corto)continue;
+  const sufijo=claveNombre(largo.slice(k+1));
+  if(/^(teatro|concierto|espectaculo|actuacion|musica) en /.test(sufijo)&&
+     sufijo.split(' ').slice(2).some(t=>t.length>=4&&general.split(' ').includes(t)))return true;
+ }
+ return false;
+}
 /** Única clasificación de coincidencias (admisión y buscar_duplicados_global): solo bloquean la regla de las cuatro coincidencias, la reserva de origen y la identidad calculada (mismo documento). Todo lo demás es informativo. */
 export function clasificarCoincidencias(entries,identity=r=>({eventId:r.eventId||r.id})){
  const coincidencias=[],informativas=[];
@@ -109,6 +137,7 @@ export function clasificarCoincidencias(entries,identity=r=>({eventId:r.eventId|
   const tecnico=motivos.some(m=>m==='reserva_origen_exacta'||m==='identidad_calculada'||m==='url_titulo'),duplicado=motivos.includes('duplicado_sesion');
   const item={...identity(row),motivos};
   if(tecnico||duplicado)coincidencias.push({...item,confianza:'exacta'});
+  else if(motivos.includes('posible_duplicado_recinto_complejo'))coincidencias.push({...item,confianza:'dudosa'});
   else informativas.push({...item,confianza:motivos.includes('posible_duplicado')?'posible_duplicado':'informativa'});
  }
  return {coincidencias,informativas};
@@ -162,6 +191,7 @@ export function escanearDuplicados(candidato, docs, {limite=100000, reservas=[]}
   const cityConflict=city&&dCity&&dCity!==city;
   const sm=motivoSesion(candidato,r);if(sm)add(r,sm);
   const rg=reglaDuplicado(candidato,r);if(rg==='duplicado')add(r,'duplicado_sesion');else if(rg==='parecido')add(r,'posible_duplicado');
+  else if(varianteRecintoEnMismaSesion(candidato,r))add(r,'posible_duplicado_recinto_complejo');
   if(title&&fecha&&dFecha===fecha){
    if(dTitulo===title)add(r,city&&dCity&&dCity===city?'titulo_fecha_lugar':'titulo_fecha');
    else if(!cityConflict&&Math.min(dTitulo.length,title.length)>=12&&(dTitulo.includes(title)||title.includes(dTitulo)))add(r,'titulo_contenido');
