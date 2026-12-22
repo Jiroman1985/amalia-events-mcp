@@ -153,3 +153,14 @@ test('persistent opaque hashed credentials and grant expiration',async t=>{
     await assert.rejects(()=>other.exchangeRefreshToken({client_id:client},tokens.refresh_token,undefined,new URL(resource)));
   }finally{other.db.close()}
 });
+
+test('ChatGPT Origin allowed only with OAuth; other origins denied',async t=>{
+  const f=await fixture(t);const {tokens}=await f.authorize();
+  const request=(origin,token)=>f.req(prefix+'/mcp',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});
+  assert.equal((await request('https://chatgpt.com',null)).status,401);
+  const allowed=await request('https://chatgpt.com',tokens.access_token);assert.equal(allowed.status,200);assert.equal(allowed.headers.get('access-control-allow-origin'),'https://chatgpt.com');
+  assert.equal((await request('https://evil.example',tokens.access_token)).status,403);
+  assert.equal((await request('null',tokens.access_token)).status,403);
+  const preflight=await f.req(prefix+'/mcp',{method:'OPTIONS',headers:{Origin:'https://chatgpt.com','Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'}});assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-origin'),'https://chatgpt.com');
+  assert.equal((await f.req(prefix+'/mcp',{method:'OPTIONS',headers:{Origin:'https://evil.example'}})).status,403);
+});
