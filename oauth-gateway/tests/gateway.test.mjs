@@ -168,6 +168,8 @@ test('ChatGPT Origin allowed only with OAuth; other origins denied',async t=>{
 test('opaque browser Origin on consent retains all authorization checks',async t=>{
   const f=await fixture(t);const reg=await f.register();const client=(await reg.json()).client_id;
   const start=await f.begin(client);assert.equal(start.r.status,200);assert.ok(start.flow);
+  assert.equal(start.r.headers.get('content-security-policy'),`default-src 'none'; form-action 'self' ${callback}; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'`);
+  assert.equal(start.r.headers.get('referrer-policy'),'no-referrer');
   const post=(origin,flow,activation)=>f.form(prefix+'/consent',{flow,activation,decision:'allow'},{Origin:origin});
   assert.equal((await post('null','invalid','bad')).status,400);
   const attempt=await f.form(prefix+'/consent',{flow:start.flow,activation:'bad',decision:'allow'},{Origin:'null'});
