@@ -13,7 +13,7 @@ export const ALLOWED = new Set([
   'capacidades_ingesta','buscar_fuente','listar_fuentes_vencidas','resumen_fuentes',
   'registrar_fuente','buscar_recinto','registrar_recinto','preparar_admision',
   'admitir_candidato','consultar_recibo_admision','subir_imagen',
-  'guardar_candidato','buscar_duplicados_global','listar_zonas','buscar_eventos_publicos',
+  'guardar_candidato','buscar_duplicados_global','listar_zonas','buscar_eventos_publicos','marcar_revisada',
   'subir_imagen_fragmentada','guardar_imagen'
 ]);
 const REQUIRED=['capacidades_ingesta','preparar_admision','admitir_candidato','consultar_recibo_admision'];
