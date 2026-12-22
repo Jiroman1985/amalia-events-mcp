@@ -1,0 +1,1 @@
+{"name":"amalia-events-oauth-gateway","version":"0.1.0","private":true,"type":"module","engines":{"node":">=22"},"scripts":{"test":"node --test tests/*.test.mjs","start":"node gateway.mjs"},"dependencies":{"@modelcontextprotocol/sdk":"1.32.3","express":"5.2.1"}}
