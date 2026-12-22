@@ -110,7 +110,13 @@ export function createGateway(config) {
     const current=Date.now();
     if(current-attemptWindow>=60000){attemptWindow=current;attemptCount=0}
     if(++attemptCount>10)return err(res,429,'too_many_attempts');
-    if(req.headers.origin&&req.headers.origin!==origin)return err(res,403,'origin_forbidden');
+    // The authorization page uses Referrer-Policy: no-referrer; browser form
+    // submissions can therefore serialize Origin as "null". This exception
+    // is consent-only: no cookies or ambient credentials are used. The
+    // unguessable expiring flow and one-use activation secret remain mandatory
+    // for a grant, and the callback/resource/PKCE are still bound server-side.
+    // Do not allow this origin on MCP, and do not emit CORS headers here.
+    if(req.headers.origin&&req.headers.origin!==origin&&req.headers.origin!=='null')return err(res,403,'origin_forbidden');
     try{
       if(req.body?.decision==='allow')await verifyUpstream(); // no grant if upstream identity unverified
       const dest=provider.consent(req.body?.flow,req.body?.activation,req.body?.decision);
