@@ -121,8 +121,22 @@ export function createGateway(config) {
     try{await verifyUpstream();res.json({ok:true,service:'amalia-events-oauth-gateway',profile:'ingesta_eventos'});}
     catch{err(res,503,'upstream_profile_unconfirmed')}
   });
+  // ChatGPT sends its Origin on MCP calls. Accept only the exact official
+  // origin; this does not authenticate a caller, so Bearer verification remains
+  // mandatory on all actual MCP requests. Never forward Origin upstream.
+  const allowedMcpOrigin='https://chatgpt.com';
+  app.options(prefix+'/mcp',(req,res)=>{
+    if(req.headers.origin!==allowedMcpOrigin)return err(res,403,'origin_forbidden');
+    res.set({'Access-Control-Allow-Origin':allowedMcpOrigin,'Vary':'Origin',
+      'Access-Control-Allow-Methods':'POST, OPTIONS',
+      'Access-Control-Allow-Headers':'Authorization, Content-Type, MCP-Protocol-Version',
+      'Access-Control-Max-Age':'300'}).status(204).end();
+  });
   const auth=async(req,res,next)=>{
-    if(req.headers.origin)return err(res,403,'origin_forbidden');
+    const requestOrigin=req.headers.origin;
+    if(requestOrigin&&requestOrigin!==allowedMcpOrigin)return err(res,403,'origin_forbidden');
+    if(requestOrigin===allowedMcpOrigin)res.set({'Access-Control-Allow-Origin':allowedMcpOrigin,
+      'Vary':'Origin','Access-Control-Expose-Headers':'WWW-Authenticate, MCP-Protocol-Version'});
     const header=req.headers.authorization;
     const token=typeof header==='string'?/^Bearer ([A-Za-z0-9_-]{43})$/.exec(header)?.[1]:undefined;
     try{await provider.verifyAccessToken(token);next()}
