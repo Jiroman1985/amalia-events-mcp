@@ -53,8 +53,8 @@ async function fixture(t,{wrongIdentity=false,broad=false}={}){
     const html=await r.text();
     return {r,html,flow:/name="flow" value="([^"]+)"/.exec(html)?.[1],verifier}
   }
-  async function approve(flow,options={}) {
-    return form(prefix+'/consent',{flow,activation,decision:'allow',...options});
+  async function approve(flow,options={},headers={}) {
+    return form(prefix+'/consent',{flow,activation,decision:'allow',...options},headers);
   }
   async function exchange(client,code,verifier,override={}) {
     return form(prefix+'/token',{grant_type:'authorization_code',client_id:client,code,code_verifier:verifier,redirect_uri:callback,resource,...override})
@@ -163,4 +163,25 @@ test('ChatGPT Origin allowed only with OAuth; other origins denied',async t=>{
   assert.equal((await request('null',tokens.access_token)).status,403);
   const preflight=await f.req(prefix+'/mcp',{method:'OPTIONS',headers:{Origin:'https://chatgpt.com','Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'}});assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-origin'),'https://chatgpt.com');
   assert.equal((await f.req(prefix+'/mcp',{method:'OPTIONS',headers:{Origin:'https://evil.example'}})).status,403);
+});
+
+test('opaque browser Origin on consent retains all authorization checks',async t=>{
+  const f=await fixture(t);const reg=await f.register();const client=(await reg.json()).client_id;
+  const start=await f.begin(client);assert.equal(start.r.status,200);assert.ok(start.flow);
+  const post=(origin,flow,activation)=>f.form(prefix+'/consent',{flow,activation,decision:'allow'},{Origin:origin});
+  assert.equal((await post('null','invalid','bad')).status,400);
+  const attempt=await f.form(prefix+'/consent',{flow:start.flow,activation:'bad',decision:'allow'},{Origin:'null'});
+  assert.equal(attempt.status,400);assert.equal(f.provider.get('SELECT count(*) AS n FROM grants').n,0);
+  // A correct flow/secret still cannot be used from an explicitly foreign origin.
+  assert.equal((await f.approve(start.flow,{}, {Origin:'https://evil.example'})).status,403);
+  const approved=await f.approve(start.flow,{}, {Origin:'null'});assert.equal(approved.status,303);
+  assert.equal(approved.headers.get('access-control-allow-origin'),null);
+  const target=new URL(approved.headers.get('location'));assert.equal(target.searchParams.get('iss'),publicIssuer);
+  const code=target.searchParams.get('code');assert.ok(code);
+  assert.equal((await f.approve(start.flow,{}, {Origin:'null'})).status,400);
+  const another=await f.begin(client);
+  assert.equal((await f.approve(another.flow,{}, {Origin:'null'})).status,400);
+  assert.equal((await f.exchange(client,code,randomBytes(32).toString('base64url'))).status,400);
+  const ex=await f.exchange(client,code,start.verifier);assert.equal(ex.status,200);const tok=await ex.json();
+  assert.equal((await f.mcp(tok.access_token,'tools/list')).status,200);
 });
